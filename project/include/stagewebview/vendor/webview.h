@@ -3638,13 +3638,31 @@ public:
     }
 
     ICoreWebView2 *webview;
-    ::EventRegistrationToken token;
     controller->get_CoreWebView2(&webview);
-    webview->add_WebMessageReceived(this, &token);
-    webview->add_PermissionRequested(this, &token);
+    m_has_message_token =
+        SUCCEEDED(webview->add_WebMessageReceived(this, &m_message_token));
+    m_has_permission_token =
+        SUCCEEDED(webview->add_PermissionRequested(this, &m_permission_token));
 
+    // get_CoreWebView2 gave a reference of its own, and the callback takes
+    // another for the engine, so this one is let go of. Kept, it held the
+    // webview and the browser handles behind it after the engine was gone.
     m_cb(controller, webview);
+    webview->Release();
     return S_OK;
+  }
+
+  // Unregisters this handler from the webview, which holds a reference to it
+  // until it does.
+  void remove_handlers(ICoreWebView2 *webview) noexcept {
+    if (m_has_message_token) {
+      webview->remove_WebMessageReceived(m_message_token);
+      m_has_message_token = false;
+    }
+    if (m_has_permission_token) {
+      webview->remove_PermissionRequested(m_permission_token);
+      m_has_permission_token = false;
+    }
   }
   HRESULT STDMETHODCALLTYPE
   Invoke(ICoreWebView2 * /*sender*/,
@@ -3709,6 +3727,10 @@ private:
   std::function<HRESULT()> m_attempt_handler;
   unsigned int m_max_attempts = 5;
   unsigned int m_attempts = 0;
+  ::EventRegistrationToken m_message_token{};
+  ::EventRegistrationToken m_permission_token{};
+  bool m_has_message_token = false;
+  bool m_has_permission_token = false;
 };
 
 class webview2_user_script_added_handler
@@ -4001,6 +4023,15 @@ public:
   }
 
   virtual ~win32_edge_engine() {
+    // The webview holds the handler until it is unregistered, and the
+    // controller holds its browser process's resources until it is closed.
+    // Only released, neither was freed with the engine
+    if (m_com_handler && m_webview) {
+      m_com_handler->remove_handlers(m_webview);
+    }
+    if (m_controller) {
+      m_controller->Close();
+    }
     if (m_com_handler) {
       m_com_handler->Release();
       m_com_handler = nullptr;
@@ -4243,10 +4274,14 @@ private:
     }
     res = settings->put_AreDevToolsEnabled(debug ? TRUE : FALSE);
     if (res != S_OK) {
+      settings->Release();
       return error_info{WEBVIEW_ERROR_UNSPECIFIED,
                         "put_AreDevToolsEnabled failed"};
     }
     res = settings->put_IsStatusBarEnabled(FALSE);
+    // get_Settings gave a reference of its own, which kept the settings, and
+    // the webview they belong to, after the engine was gone
+    settings->Release();
     if (res != S_OK) {
       return error_info{WEBVIEW_ERROR_UNSPECIFIED,
                         "put_IsStatusBarEnabled failed"};
