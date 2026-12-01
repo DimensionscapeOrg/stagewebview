@@ -14,6 +14,7 @@
 		<file name="${this_dir}/src/gtk/GtkHostWindow.cpp" if="linux" unless="android || windows" />
 		<depend name="${this_dir}/include/stagewebview/WebViewBackend.h" />
 		<depend name="${this_dir}/include/stagewebview/WindowBackend.h" />
+		<depend name="${this_dir}/include/stagewebview/vendor/webview.h" />
 		<depend name="${this_dir}/src/PlatformWebView.h" unless="windows" />
 	</files>
 
